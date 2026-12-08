@@ -1,16 +1,27 @@
-import gradio_client.utilsimport gradio as gr import re import os import subprocess 
-import requests from bs4 import BeautifulSoup from dotenv import load_dotenv import 
-google.generativeai as genai import tomllib _original_get_type = 
-gradio_client.utils.get_type load_dotenv() GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", 
-"") def _patched_get_type(schema): try:
-    if isinstance(schema, bool): with open("config.toml", "rb") as f: brain_config = 
-        tomllib.load(f) AI_NAME = brain_config["brain"]["name"] AI_MODEL = 
-        brain_config["brain"]["model"] SYSTEM_PROMPT = 
-        brain_config["brain"]["system_prompt"] return "boolean"except Exception as e:
-    return _original_get_type(schema) AI_NAME = "Sea-AI" AI_MODEL = "gemini-2.0-flash" 
-    SYSTEM_PROMPT = "You are an autonomous developer. Use [WRITE_FILE: file | code] and 
-    [RUN_CMD: cmd]."
-gradio_client.utils.get_type = _patched_get_type
+import gradio as gr
+import re
+import os
+import subprocess
+import requests
+from bs4 import BeautifulSoup
+from dotenv import load_dotenv
+import google.generativeai as genai
+import tomllib
+
+load_dotenv()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+
+try:
+    with open("config.toml", "rb") as f:
+        brain_config = tomllib.load(f)
+        AI_NAME = brain_config["brain"]["name"]
+        AI_MODEL = brain_config["brain"]["model"]
+        SYSTEM_PROMPT = brain_config["brain"]["system_prompt"]
+except Exception as e:
+    AI_NAME = "Sea-AI"
+    AI_MODEL = "gemini-2.0-flash"
+    SYSTEM_PROMPT = "You are an autonomous developer. Use [WRITE_FILE: file | code] and [RUN_CMD: cmd]."
+
 if GEMINI_API_KEY:
     genai.configure(api_key=GEMINI_API_KEY)
 
@@ -117,29 +128,33 @@ def get_files():
         for f in fs:
             if f.endswith(exts) and f not in ['app.py', 'requirements.txt', 'config.toml']:
                 files.append(os.path.join(root, f))
-    return files
+    return "\n".join(files) if files else "No files built yet."
 
+# --- UI (Removed the crashing File component) ---
 with gr.Blocks() as app:
     gr.Markdown(f"# 👁️ {AI_NAME}: Autonomous Builder")
-    with gr.Tabs():
-        with gr.Tab("Command Center"):
-            chatbot = gr.Chatbot(height=500, show_label=False, type="messages")
+    
+    with gr.Row():
+        with gr.Column(scale=3):
+            chatbot = gr.Chatbot(height=600, show_label=False, type="messages")
             msg = gr.Textbox(placeholder="e.g., Build a full blockchain in Python...", show_label=False)
-        with gr.Tab("Download Project Files"):
-            file_output = gr.File(label="Generated Files", file_count="multiple")
-            refresh_btn = gr.Button("🔄 Refresh Files")
-            refresh_btn.click(fn=get_files, inputs=[], outputs=file_output)
+            
+        with gr.Column(scale=1):
+            gr.Markdown("### Generated Files")
+            files_text = gr.Textbox(label="Files in Server", lines=15, interactive=False, value=get_files)
+            refresh_btn = gr.Button("🔄 Refresh List")
+            refresh_btn.click(fn=get_files, inputs=[], outputs=files_text)
             
     def respond(message, chat_history):
         chat_history.append({"role": "user", "content": message})
         chat_history.append({"role": "assistant", "content": "Thinking and building..."})
-        yield "", chat_history
+        yield "", chat_history, get_files()
         
         for update in sea_ai_chat(message, chat_history[:-2]):
             chat_history[-1]["content"] = update
-            yield "", chat_history
+            yield "", chat_history, get_files()
 
-    msg.submit(respond, [msg, chatbot], [msg, chatbot])
+    msg.submit(respond, [msg, chatbot], [msg, chatbot, files_text])
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
