@@ -33,6 +33,16 @@ def web_search(query):
         return "\n".join([f"{r.find('a', class_='result__a').get_text()}: {r.find('a', class_='result__snippet').get_text()}" for r in soup.find_all('div', class_='result')[:3]]) or "No results."
     except Exception as e: return f"Error: {e}"
 
+def get_price(symbol):
+    try:
+        base = symbol.split('/')[0].upper()
+        coin_map = {"BTC": "bitcoin", "ETH": "ethereum", "SOL": "solana"}
+        coin_id = coin_map.get(base, base.lower())
+        url = f"https://api.coingecko.com/api/v3/simple/price?ids={coin_id}&vs_currencies=usd"
+        res = requests.get(url, timeout=10).json()
+        return f"Price of {symbol} is ${res[coin_id]['usd']:,.2f}" if coin_id in res else "Error fetching price."
+    except Exception as e: return f"Error: {e}"
+
 def write_file(filepath, content):
     try:
         content = content.strip()
@@ -62,26 +72,30 @@ def sea_ai_chat(message, history):
     
     formatted_history = []
     for msg in history:
+        if msg["content"] in ["Thinking...", "Thinking and building..."]: continue
         role = "user" if msg["role"] == "user" else "model"
-        if msg["content"] == "Thinking...": continue
         formatted_history.append({"role": role, "parts": [msg["content"]]})
         
     try:
         chat = model.start_chat(history=formatted_history)
         
-        # THE AGI LOOP: Allows the AI to think, act, and observe up to 10 times!
+        # THE AGI LOOP: Think, Act, Observe up to 10 times!
         for step in range(10):
             response_obj = chat.send_message(message, request_options={"timeout": 30})
             response = response_obj.text
             
-            # 1. SEARCH
             if "[SEARCH:" in response:
                 q = re.search(r'\[SEARCH:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
                 yield f"⚙️ System: Searching '{q}'..."
                 message = f"[SEARCH RESULT]:\n{web_search(q)}"
                 continue
                 
-            # 2. WRITE FILE
+            elif "[GET_PRICE:" in response:
+                s = re.search(r'\[GET_PRICE:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
+                yield f"⚙️ System: Fetching live price for {s}..."
+                message = f"[PRICE RESULT]: {get_price(s)}"
+                continue
+                
             elif "[WRITE_FILE:" in response:
                 m = re.search(r'\[WRITE_FILE:\s*(.*?)\s*\|\s*(.*?)(?:\]|$)', response, re.DOTALL)
                 if m:
@@ -90,37 +104,27 @@ def sea_ai_chat(message, history):
                     content = re.sub(r'\n```$', '', content)
                     yield f"⚙️ System: Building '{filepath}' (Step {step+1}/10)..."
                     result = write_file(filepath, content)
-                    message = f"[WRITE RESULT]: {result}. What is the next step? Continue building or run it."
+                    message = f"[WRITE RESULT]: {result}. Analyze and continue."
                     continue
                     
-            # 3. RUN COMMAND
             elif "[RUN_CMD:" in response:
                 c = re.search(r'\[RUN_CMD:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
-                yield f"⚙️ System: Executing terminal: `{c}` (Step {step+1}/10)..."
+                yield f"⚙️ System: Executing `{c}` (Step {step+1}/10)..."
                 result = run_command(c)
-                message = f"[CMD RESULT]:\n{result}\nAnalyze this result. If there are errors, fix the files. If successful, continue or finish."
-                continue
-                
-            # 4. GET PRICE (Legacy)
-            elif "[GET_PRICE:" in response:
-                s = re.search(r'\[GET_PRICE:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
-                yield f"⚙️ System: Fetching price for {s}..."
-                message = f"[PRICE RESULT]: Checked."
+                message = f"[CMD RESULT]:\n{result}\nAnalyze this. Fix errors if any, then continue."
                 continue
 
-            # 5. FINAL ANSWER
             else:
                 yield response
                 break
                 
     except Exception as e:
-        yield f"❌ ENGINE ERROR: {str(e)}"
+        yield f"❌ AI ERROR: {str(e)}"
 
 def get_files():
     exts = ('.html', '.css', '.js', '.sol', '.py', '.txt', '.md', '.json', '.go', '.rs')
     files = []
     for root, dirs, fs in os.walk('.'):
-        # Skip hidden folders like .git
         if '.git' in root or '__pycache__' in root: continue
         for f in fs:
             if f.endswith(exts) and f not in ['app.py', 'requirements.txt', 'config.toml']:
@@ -131,10 +135,10 @@ with gr.Blocks() as app:
     gr.Markdown(f"# 👁️ {AI_NAME}: Autonomous Builder")
     with gr.Tabs():
         with gr.Tab("Command Center"):
-            chatbot = gr.Chatbot(height=500, show_label=False)
-            msg = gr.Textbox(placeholder="e.g., Build a full blockchain in Python with 3 files...", show_label=False)
+            # THE FIX: type="messages" prevents the Blob error
+            chatbot = gr.Chatbot(height=500, show_label=False, type="messages")
+            msg = gr.Textbox(placeholder="e.g., Build a full blockchain in Python...", show_label=False)
         with gr.Tab("Download Project Files"):
-            gr.Markdown("All files built by Sea-AI will appear here.")
             file_output = gr.File(label="Generated Files", file_count="multiple")
             refresh_btn = gr.Button("🔄 Refresh Files")
             refresh_btn.click(fn=get_files, inputs=[], outputs=file_output)
@@ -143,7 +147,9 @@ with gr.Blocks() as app:
         chat_history.append({"role": "user", "content": message})
         chat_history.append({"role": "assistant", "content": "Thinking and building..."})
         yield "", chat_history
-        for update in sea_ai_chat(message, chat_history[:-1]):
+        
+        # Pass history EXCLUDING the current user message and the Thinking message
+        for update in sea_ai_chat(message, chat_history[:-2]):
             chat_history[-1]["content"] = update
             yield "", chat_history
 
