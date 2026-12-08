@@ -1,168 +1,194 @@
+import gradio as gr
+import re
 import os
+import subprocess
+import requests
+import json
+from bs4 import BeautifulSoup
+from web3 import Web3
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
-import uvicorn
-import factory_core
+import google.generativeai as genai
+import tomllib
 
+# --- FIREBASE SETUP ---
+import firebase_admin
+from firebase_admin import credentials, firestore
+
+# Load environment variables
 load_dotenv()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+FIREBASE_CREDS_JSON = os.getenv("FIREBASE_CREDENTIALS", "")
 
-app = FastAPI(title="eyesea-ai Live Backend")
-
-
-class RegisterPayload(BaseModel):
-    email: str
-    handle: str
-    role: str = "Builder"
-    intent: str = "Building with eyesea-ai"
-
-
-class PromptPayload(BaseModel):
-    prompt: str
-
-
-@app.get("/manifest.json")
-def manifest():
-    return {
-        "name": "eyesea-ai Brain Engine",
-        "short_name": "eyesea-ai",
-        "start_url": "/",
-        "display": "standalone",
-        "background_color": "#0b1020",
-        "theme_color": "#0ea5e9",
-        "description": "TOML-driven AI brain engine with search, code/chain builder, and Firestore telemetry."
-    }
-
-
-@app.get("/", response_class=HTMLResponse)
-def home():
-    return """<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#0ea5e9" />
-  <link rel="manifest" href="/manifest.json" />
-  <title>eyesea-ai Brain Engine</title>
-  <style>
-    body { font-family: system-ui, sans-serif; background: #0b1020; color: #e2e8f0; margin: 0; padding: 20px; }
-    .wrap { max-width: 820px; margin: 0 auto; }
-    .card { background: #131c31; border: 1px solid #243252; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-    select, input, textarea, button { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #f8fafc; }
-    button { background: #0284c7; border: none; font-weight: 600; cursor: pointer; }
-    pre { white-space: pre-wrap; word-break: break-word; background: #090d16; padding: 12px; border-radius: 8px; border: 1px solid #1e293b; max-height: 420px; overflow: auto; }
-    a { color: #38bdf8; }
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="card">
-      <h1>eyesea-ai Brain Engine</h1>
-      <p>Firestore configured: <b>%s</b> | Project: <b>%s</b></p>
-      <p><a href="/health">/health</a> · <a href="/analytics">/analytics</a> · <a href="/tools">/tools</a></p>
-    </div>
-
-    <div class="card">
-      <h3>Run TOML Brain Tool</h3>
-      <label>Tool</label>
-      <select id="tool">
-        <option value="search">search (Live Web + Sources)</option>
-        <option value="website">website (HTML/CSS/JS Builder)</option>
-        <option value="chain">chain (Smart Contract / Web3 / Architecture)</option>
-        <option value="image">image (Generate Image)</option>
-        <option value="video">video (Start Veo Video Job)</option>
-      </select>
-      <label>Prompt</label>
-      <textarea id="prompt" rows="4" placeholder="Ask a live search question, request a website or smart contract, or describe a video..."></textarea>
-      <button onclick="runTool()">Execute Tool</button>
-      <pre id="out">Ready.</pre>
-    </div>
-  </div>
-  <script>
-    async function runTool() {
-      const out = document.getElementById("out");
-      out.textContent = "Running...";
-      const tool = document.getElementById("tool").value;
-      const prompt = document.getElementById("prompt").value;
-      const res = await fetch("/run", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({tool, prompt})
-      });
-      const data = await res.json();
-      out.textContent = JSON.stringify(data, null, 2);
-    }
-  </script>
-</body>
-</html>""" % (factory_core.is_firestore_configured(), factory_core.get_project_id())
-
-
-@app.get("/health")
-def health():
-    return {
-        "status": "ok",
-        "project_id": factory_core.get_project_id(),
-        "firestore_configured": factory_core.is_firestore_configured(),
-    }
-
-
-@app.get("/analytics")
-def analytics():
+# Initialize Firebase securely
+db = None
+if FIREBASE_CREDS_JSON:
     try:
-        return factory_core.analytics_summary()
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        cred_dict = json.loads(FIREBASE_CREDS_JSON)
+        cred = credentials.Certificate(cred_dict)
+        firebase_admin.initialize_app(cred)
+        db = firestore.client()
+        print("✅ Firebase initialized successfully.")
+    except Exception as e:
+        print(f"❌ Firebase Initialization Error: {e}")
+else:
+    print("⚠️ FIREBASE_CREDENTIALS not found. Running without database.")
 
+# --- LOAD THE TOML BRAIN ---
+try:
+    with open("config.toml", "rb") as f:
+        brain_config = tomllib.load(f)
+        AI_NAME = brain_config["brain"]["name"]
+        AI_MODEL = brain_config["brain"]["model"]
+        SYSTEM_PROMPT = brain_config["brain"]["system_prompt"]
+except Exception as e:
+    AI_NAME = "Eyesea-AI"
+    AI_MODEL = "gemini-1.5-flash"
+    SYSTEM_PROMPT = "You are Eyesea-AI. Use tools."
 
-@app.post("/register")
-def register(data: RegisterPayload):
+if GEMINI_API_KEY:
+    genai.configure(api_key=GEMINI_API_KEY)
+
+RPC_NODES = ["https://eth.drpc.org", "https://1rpc.io/eth", "https://cloudflare-eth.com"]
+
+# --- TOOLS ---
+def get_price(symbol):
     try:
-        return factory_core.register_user_backend(data.email, data.handle, data.role, data.intent)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        base = symbol.split('/')[0].upper()
+        coin_map = {"BTC": "bitcoin", "ETH": "ethereum", "SOL": "solana", "XRP": "ripple"}
+        coin_id = coin_map.get(base, base.lower())
+        url = f"https://api.coingecko.com/api/v3/simple/price?ids={coin_id}&vs_currencies=usd"
+        response = requests.get(url, timeout=10)
+        data = response.json()
+        if coin_id in data and "usd" in data[coin_id]:
+            return f"The live price of {symbol} is ${data[coin_id]['usd']:,.2f}"
+        return f"Price error: {data}"
+    except Exception as e: return f"Error: {e}"
 
-
-@app.post("/generate")
-def generate(data: PromptPayload):
+def web_search(query):
     try:
-        return factory_core.generate_ai_response(data.prompt)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        url = "https://html.duckduckgo.com/html/"
+        response = requests.post(url, headers={'User-Agent': 'Mozilla/5.0'}, data={'q': query}, timeout=10)
+        soup = BeautifulSoup(response.text, 'html.parser')
+        return "\n".join([f"{r.find('a', class_='result__a').get_text()}: {r.find('a', class_='result__snippet').get_text()}" for r in soup.find_all('div', class_='result')[:3]]) or "No results."
+    except Exception as e: return f"Search failed: {e}"
 
+def write_file(filepath, content):
+    try:
+        content = content.strip()
+        if content.startswith('"') and content.endswith('"'):
+            content = content[1:-1]
+        content = content.replace('\\n', '\n').replace('\\"', '"')
+        dir_name = os.path.dirname(filepath)
+        if dir_name: os.makedirs(dir_name, exist_ok=True)
+        with open(filepath, "w") as f: f.write(content)
+        
+        # Log to Firebase if connected
+        if db:
+            db.collection("built_files").add({
+                "filename": filepath,
+                "timestamp": firestore.SERVER_TIMESTAMP,
+                "size": len(content)
+            })
+            
+        return f"✅ SUCCESS: Built and saved {filepath} ({len(content)} bytes)"
+    except Exception as e: return f"Failed: {e}"
+
+def run_command(command):
+    try:
+        res = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=15)
+        return res.stdout if res.stdout else res.stderr
+    except Exception as e: return f"Failed: {e}"
+
+def check_balance(address):
+    for node in RPC_NODES:
+        try:
+            w3 = Web3(Web3.HTTPProvider(node, request_kwargs={'timeout': 5}))
+            if w3.is_connected():
+                return f"Live ETH Balance: {w3.from_wei(w3.eth.get_balance(address.strip()), 'ether')} ETH."
+        except: continue
+    return "Error: Nodes busy."
+
+# --- ENGINE LOOP ---
+def eyesea_chat(message, history):
+    if not GEMINI_API_KEY:
+        yield "❌ ERROR: Please add GEMINI_API_KEY to your Render Environment Variables."
+        return
+
+    model = genai.GenerativeModel(AI_MODEL, system_instruction=SYSTEM_PROMPT)
+    
+    formatted_history = []
+    for msg in history:
+        role = "user" if msg["role"] == "user" else "model"
+        if msg["content"] == "Thinking...": continue
+        formatted_history.append({"role": role, "parts": [msg["content"]]})
+        
+    try:
+        chat = model.start_chat(history=formatted_history)
+        for _ in range(3):
+            response_obj = chat.send_message(message)
+            response = response_obj.text
+            
+            if "[SEARCH:" in response:
+                q = re.search(r'\[SEARCH:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
+                yield f"⚙️ System: Searching '{q}'..."
+                message = f"[SEARCH RESULT]:\n{web_search(q)}"
+                continue
+            elif "[GET_PRICE:" in response:
+                s = re.search(r'\[GET_PRICE:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
+                yield f"⚙️ System: Fetching price for {s}..."
+                message = f"[PRICE RESULT]: {get_price(s)}"
+                continue
+            elif "[WRITE_FILE:" in response:
+                m = re.search(r'\[WRITE_FILE:\s*(.*?)\s*\|\s*(.*?)(?:\]|$)', response, re.DOTALL)
+                if m:
+                    filepath = m.group(1).strip()
+                    content = re.sub(r'^```[a-zA-Z]*\n', '', m.group(2).strip())
+                    content = re.sub(r'\n```$', '', content)
+                    yield f"⚙️ System: Building '{filepath}'..."
+                    message = f"[WRITE RESULT]: {write_file(filepath, content)}"
+                    continue
+            elif "[RUN_CMD:" in response:
+                c = re.search(r'\[RUN_CMD:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
+                yield f"⚙️ System: Running `{c}`..."
+                message = f"[CMD RESULT]:\n{run_command(c)}"
+                continue
+            elif "[CHECK_BALANCE:" in response:
+                a = re.search(r'\[CHECK_BALANCE:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
+                yield f"⚙️ System: Checking balance..."
+                message = f"[BALANCE RESULT]: {check_balance(a)}"
+                continue
+
+            yield response
+            break
+    except Exception as e:
+        yield f"❌ GEMINI ERROR: {str(e)}"
+
+def get_built_files():
+    valid_exts = ('.html', '.css', '.js', '.sol', '.py', '.txt', '.md')
+    return [f for f in os.listdir('.') if os.path.isfile(f) and f.endswith(valid_exts) and f not in ['app.py', 'requirements.txt', 'config.toml']]
+
+# --- UI ---
+with gr.Blocks(theme=gr.themes.Monochrome(), title=AI_NAME) as app:
+    gr.Markdown(f"# 🌊 {AI_NAME}: The All-Seeing Engine (Powered by Gemini)")
+    with gr.Tabs():
+        with gr.Tab("💬 Command Center"):
+            chatbot = gr.Chatbot(height=400, show_label=False)
+            msg = gr.Textbox(placeholder="Command Eyesea-AI...", show_label=False)
+        with gr.Tab("📥 Download Built Files"):
+            file_output = gr.File(label="Generated Files", file_count="multiple")
+            refresh_btn = gr.Button("🔄 Refresh File List")
+            refresh_btn.click(fn=get_built_files, inputs=[], outputs=file_output)
+            
+    def respond(message, chat_history):
+        chat_history.append({"role": "user", "content": message})
+        chat_history.append({"role": "assistant", "content": "Thinking..."})
+        yield "", chat_history
+        for update in eyesea_chat(message, chat_history[:-1]):
+            chat_history[-1]["content"] = update
+            yield "", chat_history
+
+    msg.submit(respond, [msg, chatbot], [msg, chatbot])
 
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", "7861"))
-    uvicorn.run("app:app", host="0.0.0.0", port=port, reload=False)
-
-
-class ToolRunPayload(BaseModel):
-    tool: str
-    prompt: str
-    aspect_ratio: str = "16:9"
-
-
-@app.get("/tools")
-def tools():
-    try:
-        return factory_core.list_brain_tools()
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
-
-
-@app.post("/run")
-def run_tool(data: ToolRunPayload):
-    try:
-        return factory_core.run_brain_tool(data.tool, data.prompt, data.aspect_ratio)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
-
-
-@app.get("/video/{operation_name:path}")
-def video_status(operation_name: str):
-    try:
-        return factory_core.get_video_status(operation_name)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+    port = int(os.environ.get("PORT", 7860))
+    app.launch(server_name="0.0.0.0", server_port=port, share=False)
