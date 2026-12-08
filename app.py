@@ -79,7 +79,6 @@ def sea_ai_chat(message, history):
     try:
         chat = model.start_chat(history=formatted_history)
         
-        # THE AGI LOOP: Think, Act, Observe up to 10 times!
         for step in range(10):
             response_obj = chat.send_message(message, request_options={"timeout": 30})
             response = response_obj.text
@@ -135,7 +134,6 @@ with gr.Blocks() as app:
     gr.Markdown(f"# 👁️ {AI_NAME}: Autonomous Builder")
     with gr.Tabs():
         with gr.Tab("Command Center"):
-            # THE FIX: type="messages" prevents the Blob error
             chatbot = gr.Chatbot(height=500, show_label=False, type="messages")
             msg = gr.Textbox(placeholder="e.g., Build a full blockchain in Python...", show_label=False)
         with gr.Tab("Download Project Files"):
@@ -148,7 +146,6 @@ with gr.Blocks() as app:
         chat_history.append({"role": "assistant", "content": "Thinking and building..."})
         yield "", chat_history
         
-        # Pass history EXCLUDING the current user message and the Thinking message
         for update in sea_ai_chat(message, chat_history[:-2]):
             chat_history[-1]["content"] = update
             yield "", chat_history
