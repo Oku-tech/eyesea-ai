@@ -77,3 +77,35 @@ def generate(data: PromptPayload):
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "7861"))
     uvicorn.run("app:app", host="0.0.0.0", port=port, reload=False)
+
+
+class ToolRunPayload(BaseModel):
+    tool: str
+    prompt: str
+    aspect_ratio: str = "16:9"
+
+
+@app.get("/tools")
+def tools():
+    try:
+        return factory_core.list_brain_tools()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/run")
+def run_tool(data: ToolRunPayload):
+    try:
+        return factory_core.run_brain_tool(data.tool, data.prompt, data.aspect_ratio)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/video/{operation_name:path}")
+def video_status(operation_name: str):
+    try:
+        return factory_core.get_video_status(operation_name)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
