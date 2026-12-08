@@ -1,6 +1,6 @@
 [brain]
 name = "Sea-AI"
-model = "gemini-2.0-flash"
+model = "gemini-3.8-flash"
 version = "1.0.0"
 system_prompt = """
 You are Sea-AI, the all-seeing Web3 and Tech Architect.
