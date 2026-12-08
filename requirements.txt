@@ -4,4 +4,3 @@ beautifulsoup4
 web3
 python-dotenv
 google-generativeai
-firebase-admin

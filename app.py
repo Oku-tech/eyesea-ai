@@ -3,37 +3,15 @@ import re
 import os
 import subprocess
 import requests
-import json
 from bs4 import BeautifulSoup
 from web3 import Web3
 from dotenv import load_dotenv
 import google.generativeai as genai
 import tomllib
 
-# --- FIREBASE SETUP ---
-import firebase_admin
-from firebase_admin import credentials, firestore
-
-# Load environment variables
 load_dotenv()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-FIREBASE_CREDS_JSON = os.getenv("FIREBASE_CREDENTIALS", "")
 
-# Initialize Firebase securely
-db = None
-if FIREBASE_CREDS_JSON:
-    try:
-        cred_dict = json.loads(FIREBASE_CREDS_JSON)
-        cred = credentials.Certificate(cred_dict)
-        firebase_admin.initialize_app(cred)
-        db = firestore.client()
-        print("✅ Firebase initialized successfully.")
-    except Exception as e:
-        print(f"❌ Firebase Initialization Error: {e}")
-else:
-    print("⚠️ FIREBASE_CREDENTIALS not found. Running without database.")
-
-# --- LOAD THE TOML BRAIN ---
 try:
     with open("config.toml", "rb") as f:
         brain_config = tomllib.load(f)
@@ -41,36 +19,32 @@ try:
         AI_MODEL = brain_config["brain"]["model"]
         SYSTEM_PROMPT = brain_config["brain"]["system_prompt"]
 except Exception as e:
-    AI_NAME = "Eyesea-AI"
+    AI_NAME = "Sea-AI"
     AI_MODEL = "gemini-1.5-flash"
-    SYSTEM_PROMPT = "You are Eyesea-AI. Use tools."
+    SYSTEM_PROMPT = "You are Sea-AI."
 
 if GEMINI_API_KEY:
     genai.configure(api_key=GEMINI_API_KEY)
 
 RPC_NODES = ["https://eth.drpc.org", "https://1rpc.io/eth", "https://cloudflare-eth.com"]
 
-# --- TOOLS ---
 def get_price(symbol):
     try:
         base = symbol.split('/')[0].upper()
-        coin_map = {"BTC": "bitcoin", "ETH": "ethereum", "SOL": "solana", "XRP": "ripple"}
+        coin_map = {"BTC": "bitcoin", "ETH": "ethereum", "SOL": "solana"}
         coin_id = coin_map.get(base, base.lower())
         url = f"https://api.coingecko.com/api/v3/simple/price?ids={coin_id}&vs_currencies=usd"
-        response = requests.get(url, timeout=10)
-        data = response.json()
-        if coin_id in data and "usd" in data[coin_id]:
-            return f"The live price of {symbol} is ${data[coin_id]['usd']:,.2f}"
-        return f"Price error: {data}"
+        res = requests.get(url, timeout=10).json()
+        return f"Price of {symbol} is ${res[coin_id]['usd']:,.2f}" if coin_id in res else "Error."
     except Exception as e: return f"Error: {e}"
 
 def web_search(query):
     try:
         url = "https://html.duckduckgo.com/html/"
-        response = requests.post(url, headers={'User-Agent': 'Mozilla/5.0'}, data={'q': query}, timeout=10)
-        soup = BeautifulSoup(response.text, 'html.parser')
+        res = requests.post(url, headers={'User-Agent': 'Mozilla/5.0'}, data={'q': query}, timeout=10)
+        soup = BeautifulSoup(res.text, 'html.parser')
         return "\n".join([f"{r.find('a', class_='result__a').get_text()}: {r.find('a', class_='result__snippet').get_text()}" for r in soup.find_all('div', class_='result')[:3]]) or "No results."
-    except Exception as e: return f"Search failed: {e}"
+    except Exception as e: return f"Error: {e}"
 
 def write_file(filepath, content):
     try:
@@ -78,19 +52,8 @@ def write_file(filepath, content):
         if content.startswith('"') and content.endswith('"'):
             content = content[1:-1]
         content = content.replace('\\n', '\n').replace('\\"', '"')
-        dir_name = os.path.dirname(filepath)
-        if dir_name: os.makedirs(dir_name, exist_ok=True)
         with open(filepath, "w") as f: f.write(content)
-        
-        # Log to Firebase if connected
-        if db:
-            db.collection("built_files").add({
-                "filename": filepath,
-                "timestamp": firestore.SERVER_TIMESTAMP,
-                "size": len(content)
-            })
-            
-        return f"✅ SUCCESS: Built and saved {filepath} ({len(content)} bytes)"
+        return f"✅ Built {filepath}"
     except Exception as e: return f"Failed: {e}"
 
 def run_command(command):
@@ -104,14 +67,13 @@ def check_balance(address):
         try:
             w3 = Web3(Web3.HTTPProvider(node, request_kwargs={'timeout': 5}))
             if w3.is_connected():
-                return f"Live ETH Balance: {w3.from_wei(w3.eth.get_balance(address.strip()), 'ether')} ETH."
+                return f"Balance: {w3.from_wei(w3.eth.get_balance(address.strip()), 'ether')} ETH"
         except: continue
     return "Error: Nodes busy."
 
-# --- ENGINE LOOP ---
-def eyesea_chat(message, history):
+def sea_ai_chat(message, history):
     if not GEMINI_API_KEY:
-        yield "❌ ERROR: Please add GEMINI_API_KEY to your Render Environment Variables."
+        yield "❌ ERROR: Please add GEMINI_API_KEY to Render."
         return
 
     model = genai.GenerativeModel(AI_MODEL, system_instruction=SYSTEM_PROMPT)
@@ -125,8 +87,7 @@ def eyesea_chat(message, history):
     try:
         chat = model.start_chat(history=formatted_history)
         for _ in range(3):
-            response_obj = chat.send_message(message)
-            response = response_obj.text
+            response = chat.send_message(message).text
             
             if "[SEARCH:" in response:
                 q = re.search(r'\[SEARCH:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
@@ -161,29 +122,28 @@ def eyesea_chat(message, history):
             yield response
             break
     except Exception as e:
-        yield f"❌ GEMINI ERROR: {str(e)}"
+        yield f"❌ API ERROR: {str(e)}"
 
-def get_built_files():
-    valid_exts = ('.html', '.css', '.js', '.sol', '.py', '.txt', '.md')
-    return [f for f in os.listdir('.') if os.path.isfile(f) and f.endswith(valid_exts) and f not in ['app.py', 'requirements.txt', 'config.toml']]
+def get_files():
+    exts = ('.html', '.css', '.js', '.sol', '.py', '.txt', '.md')
+    return [f for f in os.listdir('.') if os.path.isfile(f) and f.endswith(exts) and f not in ['app.py', 'requirements.txt', 'config.toml']]
 
-# --- UI ---
-with gr.Blocks(theme=gr.themes.Monochrome(), title=AI_NAME) as app:
-    gr.Markdown(f"# 🌊 {AI_NAME}: The All-Seeing Engine (Powered by Gemini)")
+with gr.Blocks() as app:
+    gr.Markdown(f"# 👁️ {AI_NAME}: The All-Seeing Engine")
     with gr.Tabs():
-        with gr.Tab("💬 Command Center"):
+        with gr.Tab("Command Center"):
             chatbot = gr.Chatbot(height=400, show_label=False)
-            msg = gr.Textbox(placeholder="Command Eyesea-AI...", show_label=False)
-        with gr.Tab("📥 Download Built Files"):
+            msg = gr.Textbox(placeholder="Command Sea-AI...", show_label=False)
+        with gr.Tab("Download Files"):
             file_output = gr.File(label="Generated Files", file_count="multiple")
-            refresh_btn = gr.Button("🔄 Refresh File List")
-            refresh_btn.click(fn=get_built_files, inputs=[], outputs=file_output)
+            refresh_btn = gr.Button("🔄 Refresh")
+            refresh_btn.click(fn=get_files, inputs=[], outputs=file_output)
             
     def respond(message, chat_history):
         chat_history.append({"role": "user", "content": message})
         chat_history.append({"role": "assistant", "content": "Thinking..."})
         yield "", chat_history
-        for update in eyesea_chat(message, chat_history[:-1]):
+        for update in sea_ai_chat(message, chat_history[:-1]):
             chat_history[-1]["content"] = update
             yield "", chat_history
 
@@ -191,4 +151,4 @@ with gr.Blocks(theme=gr.themes.Monochrome(), title=AI_NAME) as app:
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
-    app.launch(server_name="0.0.0.0", server_port=port, share=False)
+    app.launch(server_name="0.0.0.0", server_port=port)
