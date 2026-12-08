@@ -4,7 +4,6 @@ import os
 import subprocess
 import requests
 from bs4 import BeautifulSoup
-from web3 import Web3
 from dotenv import load_dotenv
 import google.generativeai as genai
 import tomllib
@@ -20,23 +19,11 @@ try:
         SYSTEM_PROMPT = brain_config["brain"]["system_prompt"]
 except Exception as e:
     AI_NAME = "Sea-AI"
-    AI_MODEL = "gemini-1.5-flash"
-    SYSTEM_PROMPT = "You are Sea-AI."
+    AI_MODEL = "gemini-2.0-flash"
+    SYSTEM_PROMPT = "You are an autonomous developer. Use [WRITE_FILE: file | code] and [RUN_CMD: cmd]."
 
 if GEMINI_API_KEY:
     genai.configure(api_key=GEMINI_API_KEY)
-
-RPC_NODES = ["https://eth.drpc.org", "https://1rpc.io/eth", "https://cloudflare-eth.com"]
-
-def get_price(symbol):
-    try:
-        base = symbol.split('/')[0].upper()
-        coin_map = {"BTC": "bitcoin", "ETH": "ethereum", "SOL": "solana"}
-        coin_id = coin_map.get(base, base.lower())
-        url = f"https://api.coingecko.com/api/v3/simple/price?ids={coin_id}&vs_currencies=usd"
-        res = requests.get(url, timeout=10).json()
-        return f"Price of {symbol} is ${res[coin_id]['usd']:,.2f}" if coin_id in res else "Error."
-    except Exception as e: return f"Error: {e}"
 
 def web_search(query):
     try:
@@ -52,28 +39,23 @@ def write_file(filepath, content):
         if content.startswith('"') and content.endswith('"'):
             content = content[1:-1]
         content = content.replace('\\n', '\n').replace('\\"', '"')
+        
+        dir_name = os.path.dirname(filepath)
+        if dir_name: os.makedirs(dir_name, exist_ok=True)
+        
         with open(filepath, "w") as f: f.write(content)
-        return f"✅ Built {filepath}"
+        return f"✅ File '{filepath}' created successfully."
     except Exception as e: return f"Failed: {e}"
 
 def run_command(command):
     try:
-        res = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=15)
-        return res.stdout if res.stdout else res.stderr
+        res = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=25)
+        return f"Output:\n{res.stdout}\nErrors:\n{res.stderr}"
     except Exception as e: return f"Failed: {e}"
-
-def check_balance(address):
-    for node in RPC_NODES:
-        try:
-            w3 = Web3(Web3.HTTPProvider(node, request_kwargs={'timeout': 5}))
-            if w3.is_connected():
-                return f"Balance: {w3.from_wei(w3.eth.get_balance(address.strip()), 'ether')} ETH"
-        except: continue
-    return "Error: Nodes busy."
 
 def sea_ai_chat(message, history):
     if not GEMINI_API_KEY:
-        yield "❌ ERROR: Please add GEMINI_API_KEY to Render."
+        yield "❌ ERROR: Missing GEMINI_API_KEY on Render."
         return
 
     model = genai.GenerativeModel(AI_MODEL, system_instruction=SYSTEM_PROMPT)
@@ -86,62 +68,80 @@ def sea_ai_chat(message, history):
         
     try:
         chat = model.start_chat(history=formatted_history)
-        for _ in range(3):
-            response = chat.send_message(message).text
+        
+        # THE AGI LOOP: Allows the AI to think, act, and observe up to 10 times!
+        for step in range(10):
+            response_obj = chat.send_message(message, request_options={"timeout": 30})
+            response = response_obj.text
             
+            # 1. SEARCH
             if "[SEARCH:" in response:
                 q = re.search(r'\[SEARCH:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
                 yield f"⚙️ System: Searching '{q}'..."
                 message = f"[SEARCH RESULT]:\n{web_search(q)}"
                 continue
-            elif "[GET_PRICE:" in response:
-                s = re.search(r'\[GET_PRICE:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
-                yield f"⚙️ System: Fetching price for {s}..."
-                message = f"[PRICE RESULT]: {get_price(s)}"
-                continue
+                
+            # 2. WRITE FILE
             elif "[WRITE_FILE:" in response:
                 m = re.search(r'\[WRITE_FILE:\s*(.*?)\s*\|\s*(.*?)(?:\]|$)', response, re.DOTALL)
                 if m:
                     filepath = m.group(1).strip()
                     content = re.sub(r'^```[a-zA-Z]*\n', '', m.group(2).strip())
                     content = re.sub(r'\n```$', '', content)
-                    yield f"⚙️ System: Building '{filepath}'..."
-                    message = f"[WRITE RESULT]: {write_file(filepath, content)}"
+                    yield f"⚙️ System: Building '{filepath}' (Step {step+1}/10)..."
+                    result = write_file(filepath, content)
+                    message = f"[WRITE RESULT]: {result}. What is the next step? Continue building or run it."
                     continue
+                    
+            # 3. RUN COMMAND
             elif "[RUN_CMD:" in response:
                 c = re.search(r'\[RUN_CMD:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
-                yield f"⚙️ System: Running `{c}`..."
-                message = f"[CMD RESULT]:\n{run_command(c)}"
+                yield f"⚙️ System: Executing terminal: `{c}` (Step {step+1}/10)..."
+                result = run_command(c)
+                message = f"[CMD RESULT]:\n{result}\nAnalyze this result. If there are errors, fix the files. If successful, continue or finish."
                 continue
-            elif "[CHECK_BALANCE:" in response:
-                a = re.search(r'\[CHECK_BALANCE:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
-                yield f"⚙️ System: Checking balance..."
-                message = f"[BALANCE RESULT]: {check_balance(a)}"
+                
+            # 4. GET PRICE (Legacy)
+            elif "[GET_PRICE:" in response:
+                s = re.search(r'\[GET_PRICE:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
+                yield f"⚙️ System: Fetching price for {s}..."
+                message = f"[PRICE RESULT]: Checked."
                 continue
 
-            yield response
-            break
+            # 5. FINAL ANSWER
+            else:
+                yield response
+                break
+                
     except Exception as e:
-        yield f"❌ API ERROR: {str(e)}"
+        yield f"❌ ENGINE ERROR: {str(e)}"
 
 def get_files():
-    exts = ('.html', '.css', '.js', '.sol', '.py', '.txt', '.md')
-    return [f for f in os.listdir('.') if os.path.isfile(f) and f.endswith(exts) and f not in ['app.py', 'requirements.txt', 'config.toml']]
+    exts = ('.html', '.css', '.js', '.sol', '.py', '.txt', '.md', '.json', '.go', '.rs')
+    files = []
+    for root, dirs, fs in os.walk('.'):
+        # Skip hidden folders like .git
+        if '.git' in root or '__pycache__' in root: continue
+        for f in fs:
+            if f.endswith(exts) and f not in ['app.py', 'requirements.txt', 'config.toml']:
+                files.append(os.path.join(root, f))
+    return files
 
 with gr.Blocks() as app:
-    gr.Markdown(f"# 👁️ {AI_NAME}: The All-Seeing Engine")
+    gr.Markdown(f"# 👁️ {AI_NAME}: Autonomous Builder")
     with gr.Tabs():
         with gr.Tab("Command Center"):
-            chatbot = gr.Chatbot(height=400, show_label=False)
-            msg = gr.Textbox(placeholder="Command Sea-AI...", show_label=False)
-        with gr.Tab("Download Files"):
+            chatbot = gr.Chatbot(height=500, show_label=False)
+            msg = gr.Textbox(placeholder="e.g., Build a full blockchain in Python with 3 files...", show_label=False)
+        with gr.Tab("Download Project Files"):
+            gr.Markdown("All files built by Sea-AI will appear here.")
             file_output = gr.File(label="Generated Files", file_count="multiple")
-            refresh_btn = gr.Button("🔄 Refresh")
+            refresh_btn = gr.Button("🔄 Refresh Files")
             refresh_btn.click(fn=get_files, inputs=[], outputs=file_output)
             
     def respond(message, chat_history):
         chat_history.append({"role": "user", "content": message})
-        chat_history.append({"role": "assistant", "content": "Thinking..."})
+        chat_history.append({"role": "assistant", "content": "Thinking and building..."})
         yield "", chat_history
         for update in sea_ai_chat(message, chat_history[:-1]):
             chat_history[-1]["content"] = update
