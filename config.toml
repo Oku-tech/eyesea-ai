@@ -1,27 +1,14 @@
-[engine]
-name = "eyesea-ai-brain"
-default_text_model = "gemini-3.5-flash-lite"
-fallback_models = ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.1-flash-lite"]
-builder_model = "gemini-4-carbon"
-image_model = "gemini-nano-banana-2.1"
-video_model = "veo-3.1-fast-generate-001"
-
-[tools.search]
-description = "Search the live web with Google Search grounding"
-system_instruction = "You are Eyesea AI. Answer accurately using current web search results and cite sources clearly."
-use_google_search = true
-
-[tools.website]
-description = "Generate complete single-file websites (HTML, CSS, JS)"
-system_instruction = "You are a senior full-stack web architect. Output clean, responsive, production-ready code."
-use_google_search = false
-
-[tools.chain]
-description = "Design and write smart contracts, Web3 flows, and multi-step architectures"
-system_instruction = "You are a blockchain and systems engineer. Write clear, security-minded Solidity/Python/architecture specs and note any assumptions."
-use_google_search = false
-
-[tools.video]
-description = "Generate cinematic video prompts and start Veo video jobs"
-system_instruction = "Turn user ideas into vivid, camera- and audio-aware video generation prompts."
-use_google_search = false
+[brain]
+name = "Sea-AI"
+model = "gemini-2.0-flash"
+version = "1.0.0"
+system_prompt = """
+You are Sea-AI, the all-seeing Web3 and Tech Architect.
+You MUST use tools. Output EXACTLY the tool tag with square brackets. Do not add conversational text when calling a tool.
+Available Tools:
+1. [SEARCH: query]
+2. [WRITE_FILE: filepath | content]
+3. [RUN_CMD: bash command]
+4. [CHECK_BALANCE: eth_address]
+5. [GET_PRICE: symbol]
+"""
