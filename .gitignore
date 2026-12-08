@@ -1,0 +1,6 @@
+.env
+firebase-service-account.json
+server.log
+__pycache__/
+*.pyc
+.venv/
