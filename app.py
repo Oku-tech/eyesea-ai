@@ -1,27 +1,16 @@
-import gradio as gr
-import re
-import os
-import subprocess
-import requests
-from bs4 import BeautifulSoup
-from dotenv import load_dotenv
-import google.generativeai as genai
-import tomllib
-
-load_dotenv()
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-
-try:
-    with open("config.toml", "rb") as f:
-        brain_config = tomllib.load(f)
-        AI_NAME = brain_config["brain"]["name"]
-        AI_MODEL = brain_config["brain"]["model"]
-        SYSTEM_PROMPT = brain_config["brain"]["system_prompt"]
-except Exception as e:
-    AI_NAME = "Sea-AI"
-    AI_MODEL = "gemini-2.0-flash"
-    SYSTEM_PROMPT = "You are an autonomous developer. Use [WRITE_FILE: file | code] and [RUN_CMD: cmd]."
-
+import gradio_client.utilsimport gradio as gr import re import os import subprocess 
+import requests from bs4 import BeautifulSoup from dotenv import load_dotenv import 
+google.generativeai as genai import tomllib _original_get_type = 
+gradio_client.utils.get_type load_dotenv() GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", 
+"") def _patched_get_type(schema): try:
+    if isinstance(schema, bool): with open("config.toml", "rb") as f: brain_config = 
+        tomllib.load(f) AI_NAME = brain_config["brain"]["name"] AI_MODEL = 
+        brain_config["brain"]["model"] SYSTEM_PROMPT = 
+        brain_config["brain"]["system_prompt"] return "boolean"except Exception as e:
+    return _original_get_type(schema) AI_NAME = "Sea-AI" AI_MODEL = "gemini-2.0-flash" 
+    SYSTEM_PROMPT = "You are an autonomous developer. Use [WRITE_FILE: file | code] and 
+    [RUN_CMD: cmd]."
+gradio_client.utils.get_type = _patched_get_type
 if GEMINI_API_KEY:
     genai.configure(api_key=GEMINI_API_KEY)
 
