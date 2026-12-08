@@ -4,3 +4,4 @@ beautifulsoup4
 web3
 python-dotenv
 google-generativeai
+missing_module_name
