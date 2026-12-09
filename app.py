@@ -17,7 +17,7 @@ try:
         AI_NAME = brain_config["brain"]["name"]
         AI_MODEL = brain_config["brain"]["model"]
         SYSTEM_PROMPT = brain_config["brain"]["system_prompt"]
-except Exception as e:
+except Exception:
     AI_NAME = "Sea-AI"
     AI_MODEL = "gemini-1.5-flash"
     SYSTEM_PROMPT = "You are Sea-AI. Use [WRITE_FILE: file | code] to build."
@@ -52,7 +52,7 @@ def write_file(filepath, content):
         return f"File '{filepath}' created successfully."
     except Exception as e: return f"Failed: {e}"
 
-2wdef run_command(command):
+def run_command(command):
     try:
         res = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=25)
         return f"Output:\n{res.stdout}\nErrors:\n{res.stderr}"
@@ -99,14 +99,12 @@ def chat_function(message, history):
 
 with gr.Blocks(title=AI_NAME) as app:
     gr.Markdown(f"# 🦑 {AI_NAME}: Autonomous Builder")
-    gr.Markdown("Command me to build anything. Example: `Build a python script to calculate fibonacci and run it`")
+    gr.Markdown("Command me to build anything.")
     gr.ChatInterface(
         fn=chat_function,
         type="messages"
     )
 
-
 if __name__ == "__main__":
-    import os
     port = int(os.environ.get("PORT", 7860))
     app.launch(server_name="0.0.0.0", server_port=port)
