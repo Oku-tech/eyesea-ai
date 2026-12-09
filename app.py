@@ -5,7 +5,8 @@ import subprocess
 import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 import toml
 
 load_dotenv()
@@ -19,11 +20,8 @@ try:
         SYSTEM_PROMPT = brain_config["brain"]["system_prompt"]
 except Exception:
     AI_NAME = "Sea-AI"
-    AI_MODEL = "gemini-2.0-flash"
+    AI_MODEL = "gemini-3.8-flash"
     SYSTEM_PROMPT = "You are Sea-AI. Use [WRITE_FILE: file | code] to build."
-
-if GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
 
 def web_search(query):
     try:
@@ -62,37 +60,37 @@ def chat_function(message, history):
     if not GEMINI_API_KEY:
         return "ERROR: Missing GEMINI_API_KEY on Render."
 
-    model = genai.GenerativeModel(AI_MODEL, system_instruction=SYSTEM_PROMPT)
+    client = genai.Client(api_key=GEMINI_API_KEY)
 
     formatted_history = []
     for msg in history:
         role = "user" if msg["role"] == "user" else "model"
-        formatted_history.append({"role": role, "parts": [msg["content"]]})
+        formatted_history.append({"role": role, "parts": [{"text": msg["content"]}]})
 
     try:
-        chat = model.start_chat(history=formatted_history)
+        chat = client.chats.create(model=AI_MODEL, history=formatted_history)
         for step in range(5):
-            response_obj = chat.send_message(message, request_options={"timeout": 30})
-            response = response_obj.text
+            response = chat.send_message(message)
+            response_text = response.text
 
-            if "[SEARCH:" in response:
-                q = re.search(r'\[SEARCH:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
+            if "[SEARCH:" in response_text:
+                q = re.search(r'\[SEARCH:\s*(.*?)\]', response_text, re.DOTALL).group(1).strip()
                 message = f"[SEARCH RESULT]:\n{web_search(q)}\nAnalyze this and continue."
                 continue
-            elif "[WRITE_FILE:" in response:
-                m = re.search(r'\[WRITE_FILE:\s*(.*?)\s*\|\s*(.*?)(?:```|\])$', response, re.DOTALL)
+            elif "[WRITE_FILE:" in response_text:
+                m = re.search(r'\[WRITE_FILE:\s*(.*?)\s*\|\s*(.*?)(?:```|\])$', response_text, re.DOTALL)
                 if m:
                     filepath = m.group(1).strip()
                     content = re.sub(r'^```[a-zA-Z]*\n', '', m.group(2).strip())
                     content = re.sub(r'\n```$', '', content)
                     message = f"[WRITE RESULT]: {write_file(filepath, content)}. Analyze and continue."
                     continue
-            elif "[RUN_CMD:" in response:
-                c = re.search(r'\[RUN_CMD:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
+            elif "[RUN_CMD:" in response_text:
+                c = re.search(r'\[RUN_CMD:\s*(.*?)\]', response_text, re.DOTALL).group(1).strip()
                 message = f"[CMD RESULT]:\n{run_command(c)}\nAnalyze this. Fix errors if any, then continue."
                 continue
 
-            return response
+            return response_text
 
     except Exception as e:
         return f"AI ERROR: {str(e)}"
@@ -100,11 +98,8 @@ def chat_function(message, history):
 with gr.Blocks(title=AI_NAME) as app:
     gr.Markdown(f"# 🦑 {AI_NAME}: Autonomous Builder")
     gr.Markdown("Command me to build anything.")
-    gr.ChatInterface(
-        fn=chat_function,
-        
-    )
+    gr.ChatInterface(fn=chat_function)
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
-    app.launch(server_name="0.0.0.0")
+    app.launch(server_name="0.0.0.0", server_port=port)
