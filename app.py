@@ -102,9 +102,9 @@ with gr.Blocks(title=AI_NAME) as app:
     gr.Markdown("Command me to build anything.")
     gr.ChatInterface(
         fn=chat_function,
-        type="messages"
+        
     )
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
-    app.launch(server_name="0.0.0.0", server_port=port)
+    app.launch(server_name="0.0.0.0")
