@@ -52,7 +52,7 @@ def write_file(filepath, content):
         return f"File '{filepath}' created successfully."
     except Exception as e: return f"Failed: {e}"
 
-def run_command(command):
+2wdef run_command(command):
     try:
         res = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=25)
         return f"Output:\n{res.stdout}\nErrors:\n{res.stderr}"
