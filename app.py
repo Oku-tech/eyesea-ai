@@ -11,7 +11,6 @@ import tomllib
 load_dotenv()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
-# Load Brain safely
 try:
     with open("config.toml", "rb") as f:
         brain_config = tomllib.load(f)
@@ -20,7 +19,7 @@ try:
         SYSTEM_PROMPT = brain_config["brain"]["system_prompt"]
 except Exception as e:
     AI_NAME = "Sea-AI"
-    AI_MODEL = "gemini-2.0-flash"  # Stable model fallback
+    AI_MODEL = "gemini-1.5-flash" 
     SYSTEM_PROMPT = "You are Sea-AI. Use [WRITE_FILE: file | code] to build."
 
 if GEMINI_API_KEY:
@@ -52,14 +51,12 @@ def run_command(command):
         return f"Output:\n{res.stdout}\nErrors:\n{res.stderr}"
     except Exception as e: return f"Failed: {e}"
 
-# THE BRAIN LOOP
 def chat_function(message, history):
     if not GEMINI_API_KEY:
         return "❌ ERROR: Missing GEMINI_API_KEY on Render."
 
     model = genai.GenerativeModel(AI_MODEL, system_instruction=SYSTEM_PROMPT)
     
-    # Format history for Gemini
     formatted_history = []
     for msg in history:
         role = "user" if msg["role"] == "user" else "model"
@@ -68,7 +65,6 @@ def chat_function(message, history):
     try:
         chat = model.start_chat(history=formatted_history)
         
-        # Agent loop (allows AI to build, run, and fix)
         for step in range(5):
             response_obj = chat.send_message(message, request_options={"timeout": 30})
             response = response_obj.text
@@ -90,13 +86,11 @@ def chat_function(message, history):
                 message = f"[CMD RESULT]:\n{run_command(c)}\nAnalyze this. Fix errors if any, then continue."
                 continue
 
-            # If no tools used, return final answer
             return response
                 
     except Exception as e:
         return f"❌ AI ERROR: {str(e)}"
 
-# ULTRA STABLE UI
 with gr.Blocks(title=AI_NAME) as app:
     gr.Markdown(f"# 👁️ {AI_NAME}: Autonomous Builder")
     gr.Markdown("Command me to build anything. Example: `Build a python script to calculate fibonacci and run it`")
@@ -108,4 +102,5 @@ with gr.Blocks(title=AI_NAME) as app:
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
-    app.launch(server_name="0.0.0.0", server_port=port)
+    # THE FIX: share=True bypasses Render's localhost restriction
+    app.launch(server_name="0.0.0.0", server_port=port, share=True)
