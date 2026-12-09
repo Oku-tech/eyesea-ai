@@ -1,1 +1,6 @@
-gradio
+gradio==4.44.0
+huggingface_hub<0.26.0
+requests
+beautifulsoup4
+python-dotenv
+google-generativeai
