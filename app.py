@@ -103,4 +103,4 @@ with gr.Blocks(title=AI_NAME) as app:
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
     # THE FIX: share=True bypasses Render's localhost restriction
-    app.launch(server_name="0.0.0.0", server_port=port, share=True)
+    app.launch(server_name="0.0.0.0", server_port=port)
