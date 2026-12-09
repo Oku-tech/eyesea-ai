@@ -1,5 +1,5 @@
 gradio>=4.44.0
-google-genai==0.8.3
+google-genai
 beautifulsoup4
 python-dotenv
 toml
