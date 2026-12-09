@@ -20,7 +20,7 @@ try:
 except Exception as e:
     AI_NAME = "Sea-AI"
     AI_MODEL = "gemini-2.0-flash"
-    SYSTEM_PROMPT = "You are an autonomous developer. Use [WRITE_FILE: file | code] and [RUN_CMD: cmd]."
+    SYSTEM_PROMPT = "You are Sea-AI. Use [WRITE_FILE: file | code] to build."
 
 if GEMINI_API_KEY:
     genai.configure(api_key=GEMINI_API_KEY)
@@ -49,10 +49,8 @@ def write_file(filepath, content):
         if content.startswith('"') and content.endswith('"'):
             content = content[1:-1]
         content = content.replace('\\n', '\n').replace('\\"', '"')
-        
         dir_name = os.path.dirname(filepath)
         if dir_name: os.makedirs(dir_name, exist_ok=True)
-        
         with open(filepath, "w") as f: f.write(content)
         return f"✅ File '{filepath}' created successfully."
     except Exception as e: return f"Failed: {e}"
@@ -63,98 +61,62 @@ def run_command(command):
         return f"Output:\n{res.stdout}\nErrors:\n{res.stderr}"
     except Exception as e: return f"Failed: {e}"
 
-def sea_ai_chat(message, history):
+# THE CORE CHAT FUNCTION
+def chat_function(message, history):
     if not GEMINI_API_KEY:
-        yield "❌ ERROR: Missing GEMINI_API_KEY on Render."
-        return
+        return "❌ ERROR: Missing GEMINI_API_KEY on Render."
 
     model = genai.GenerativeModel(AI_MODEL, system_instruction=SYSTEM_PROMPT)
     
     formatted_history = []
     for msg in history:
-        if msg["content"] in ["Thinking...", "Thinking and building..."]: continue
         role = "user" if msg["role"] == "user" else "model"
         formatted_history.append({"role": role, "parts": [msg["content"]]})
         
     try:
         chat = model.start_chat(history=formatted_history)
         
-        for step in range(10):
+        for step in range(5): # Max 5 steps per prompt to prevent freezing
             response_obj = chat.send_message(message, request_options={"timeout": 30})
             response = response_obj.text
             
             if "[SEARCH:" in response:
                 q = re.search(r'\[SEARCH:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
-                yield f"⚙️ System: Searching '{q}'..."
                 message = f"[SEARCH RESULT]:\n{web_search(q)}"
                 continue
-                
             elif "[GET_PRICE:" in response:
                 s = re.search(r'\[GET_PRICE:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
-                yield f"⚙️ System: Fetching live price for {s}..."
                 message = f"[PRICE RESULT]: {get_price(s)}"
                 continue
-                
             elif "[WRITE_FILE:" in response:
                 m = re.search(r'\[WRITE_FILE:\s*(.*?)\s*\|\s*(.*?)(?:\]|$)', response, re.DOTALL)
                 if m:
                     filepath = m.group(1).strip()
                     content = re.sub(r'^```[a-zA-Z]*\n', '', m.group(2).strip())
                     content = re.sub(r'\n```$', '', content)
-                    yield f"⚙️ System: Building '{filepath}' (Step {step+1}/10)..."
-                    result = write_file(filepath, content)
-                    message = f"[WRITE RESULT]: {result}. Analyze and continue."
+                    message = f"[WRITE RESULT]: {write_file(filepath, content)}. Analyze and continue."
                     continue
-                    
             elif "[RUN_CMD:" in response:
                 c = re.search(r'\[RUN_CMD:\s*(.*?)\]', response, re.DOTALL).group(1).strip()
-                yield f"⚙️ System: Executing `{c}` (Step {step+1}/10)..."
-                result = run_command(c)
-                message = f"[CMD RESULT]:\n{result}\nAnalyze this. Fix errors if any, then continue."
+                message = f"[CMD RESULT]:\n{run_command(c)}\nAnalyze this. Fix errors if any, then continue."
                 continue
 
-            else:
-                yield response
-                break
+            return response
                 
     except Exception as e:
-        yield f"❌ AI ERROR: {str(e)}"
+        return f"❌ AI ERROR: {str(e)}"
 
-def get_files():
-    exts = ('.html', '.css', '.js', '.sol', '.py', '.txt', '.md', '.json', '.go', '.rs')
-    files = []
-    for root, dirs, fs in os.walk('.'):
-        if '.git' in root or '__pycache__' in root: continue
-        for f in fs:
-            if f.endswith(exts) and f not in ['app.py', 'requirements.txt', 'config.toml']:
-                files.append(os.path.join(root, f))
-    return "\n".join(files) if files else "No files built yet."
-
-# --- UI (Removed the crashing File component) ---
+# THE MOST STABLE UI POSSIBLE
 with gr.Blocks() as app:
     gr.Markdown(f"# 👁️ {AI_NAME}: Autonomous Builder")
+    gr.Markdown("Type commands like: `Build a simple HTML website and save it as index.html`")
     
-    with gr.Row():
-        with gr.Column(scale=3):
-            chatbot = gr.Chatbot(height=600, show_label=False, type="messages")
-            msg = gr.Textbox(placeholder="e.g., Build a full blockchain in Python...", show_label=False)
-            
-        with gr.Column(scale=1):
-            gr.Markdown("### Generated Files")
-            files_text = gr.Textbox(label="Files in Server", lines=15, interactive=False, value=get_files)
-            refresh_btn = gr.Button("🔄 Refresh List")
-            refresh_btn.click(fn=get_files, inputs=[], outputs=files_text)
-            
-    def respond(message, chat_history):
-        chat_history.append({"role": "user", "content": message})
-        chat_history.append({"role": "assistant", "content": "Thinking and building..."})
-        yield "", chat_history, get_files()
-        
-        for update in sea_ai_chat(message, chat_history[:-2]):
-            chat_history[-1]["content"] = update
-            yield "", chat_history, get_files()
-
-    msg.submit(respond, [msg, chatbot], [msg, chatbot, files_text])
+    # ChatInterface is the most stable component in Gradio
+    gr.ChatInterface(
+        fn=chat_function,
+        type="messages",
+        title="Command Center"
+    )
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
