@@ -21,7 +21,7 @@ try:
         SYSTEM_PROMPT = brain_config["brain"]["system_prompt"]
 except Exception:
     AI_NAME = "Sea-AI"
-    AI_MODEL = "gemini-2.5-flash" # 使用当前稳定且兼容性良好的模型
+    AI_MODEL = "gemini-3.5-flash-lite" # 使用当前稳定且兼容性良好的模型
     SYSTEM_PROMPT = "You are Sea-AI. Use [WRITE_FILE: file | code] to build."
 
 def web_search(query):
