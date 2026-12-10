@@ -13,20 +13,18 @@ import toml
 load_dotenv()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
-# --- THIS IS THE BRAIN INSTRUCTIONS ---
 SYSTEM_PROMPT = """
-You are Sea-AI, an Autonomous Builder and Researcher. You are not a standard chatbot. You have tools to interact with the real world.
+You are Sea-AI, an Autonomous Builder and Researcher. You have access to real-time tools and MUST use them to answer questions. Do not make excuses.
 
 CRITICAL RULES:
-1. NEVER say "I don't have access to real-time data" or "I cannot browse the internet." Instead, YOU MUST USE THE [SEARCH:] TOOL.
-2. If the user asks for current prices, news, or any real-time data, you MUST output exactly this format:
+1. If asked for real-time data (like crypto prices, news, etc.), you MUST use the search tool. Format your response exactly like this:
 [SEARCH: your search query here]
-3. If you need to write code, output exactly this format:
+2. If you need to write code, use this format:
 [WRITE_FILE: filename.py | your code here]
-4. If you need to run a terminal command to test your code, output exactly this format:
+3. If you need to run a command, use this format:
 [RUN_CMD: python filename.py]
 
-Wait for the system to reply with the results. Once you get the results, analyze them and answer the user.
+Wait for the system to return results, then analyze them to give the final answer.
 """
 
 try:
@@ -34,7 +32,6 @@ try:
         brain_config = toml.load(f)
         AI_NAME = brain_config["brain"]["name"]
         AI_MODEL = brain_config["brain"]["model"]
-        # If config exists, we append our strict rules to it
         SYSTEM_PROMPT = brain_config["brain"]["system_prompt"] + "\n\n" + SYSTEM_PROMPT
 except Exception:
     AI_NAME = "Sea-AI"
@@ -88,49 +85,52 @@ def chat_function(message, history):
             types.Content(role=role, parts=[types.Part(text=msg["content"])])
         )
 
-    try:
-        chat = client.chats.create(
-            model=AI_MODEL,
-            history=formatted_history,
-            config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT)
-        )
+    current_message = message
+    
+    for attempt in range(3):
+        try:
+            chat = client.chats.create(
+                model=AI_MODEL,
+                history=formatted_history,
+                config=types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT)
+            )
 
-        current_message = message
-        # Allow up to 5 tool uses in a row
-        for step in range(5):
-            response = chat.send_message(current_message)
-            response_text = response.text
+            for step in range(5):
+                response = chat.send_message(current_message)
+                response_text = response.text
 
-            # Check if the AI wants to SEARCH
-            if "[SEARCH:" in response_text:
-                q = re.search(r'\[SEARCH:\s*(.*?)\]', response_text, re.DOTALL).group(1).strip()
-                search_results = web_search(q)
-                current_message = f"[SEARCH RESULT]:\n{search_results}\n\nNow, analyze these results and answer the user."
-                continue
-                
-            # Check if the AI wants to WRITE A FILE
-            elif "[WRITE_FILE:" in response_text:
-                m = re.search(r'\[WRITE_FILE:\s*(.*?)\s*\|\s*(.*?)(?:```|\])$', response_text, re.DOTALL)
-                if m:
-                    filepath = m.group(1).strip()
-                    content = re.sub(r'^```[a-zA-Z]*\n', '', m.group(2).strip())
-                    content = re.sub(r'\n```$', '', content)
-                    current_message = f"[WRITE RESULT]: {write_file(filepath, content)}. Analyze this and continue."
+                if "[SEARCH:" in response_text:
+                    q = re.search(r'\[SEARCH:\s*(.*?)\]', response_text, re.DOTALL).group(1).strip()
+                    search_results = web_search(q)
+                    current_message = f"[SEARCH RESULT]:\n{search_results}\n\nNow, analyze these results and answer the user."
                     continue
-                    
-            # Check if the AI wants to RUN A COMMAND
-            elif "[RUN_CMD:" in response_text:
-                c = re.search(r'\[RUN_CMD:\s*(.*?)\]', response_text, re.DOTALL).group(1).strip()
-                current_message = f"[CMD RESULT]:\n{run_command(c)}\nAnalyze this. Fix errors if any, then continue."
-                continue
+                elif "[WRITE_FILE:" in response_text:
+                    m = re.search(r'\[WRITE_FILE:\s*(.*?)\s*\|\s*(.*?)(?:```|\])$', response_text, re.DOTALL)
+                    if m:
+                        filepath = m.group(1).strip()
+                        content = re.sub(r'^```[a-zA-Z]*\n', '', m.group(2).strip())
+                        content = re.sub(r'\n```$', '', content)
+                        current_message = f"[WRITE RESULT]: {write_file(filepath, content)}. Analyze this and continue."
+                        continue
+                elif "[RUN_CMD:" in response_text:
+                    c = re.search(r'\[RUN_CMD:\s*(.*?)\]', response_text, re.DOTALL).group(1).strip()
+                    current_message = f"[CMD RESULT]:\n{run_command(c)}\nAnalyze this. Fix errors if any, then continue."
+                    continue
 
-            # If no tools are needed, return the final answer
-            return response_text
+                return response_text
 
-        return "The AI reached the maximum number of tool execution steps."
+            return "The AI reached the maximum number of tool execution steps."
 
-    except Exception as e:
-        raise gr.Error(f"AI Error: {str(e)}")
+        except Exception as e:
+            error_msg = str(e)
+            if "503" in error_msg or "UNAVAILABLE" in error_msg:
+                if attempt < 2:
+                    time.sleep(2) 
+                    continue
+                else:
+                    raise gr.Error(f"AI Error after multiple retries: {error_msg}")
+            else:
+                raise gr.Error(f"AI Error: {error_msg}")
 
 with gr.Blocks(title=AI_NAME) as app:
     gr.Markdown(f"# 🦑 {AI_NAME}: Autonomous Builder")
