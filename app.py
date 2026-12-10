@@ -3,10 +3,10 @@ import re
 import os
 import subprocess
 import requests
+import time
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from google import genai
-from google.genai import types
 import toml
 
 load_dotenv()
@@ -22,6 +22,9 @@ except Exception:
     AI_NAME = "Sea-AI"
     AI_MODEL = "gemini-4-hydrogen"
     SYSTEM_PROMPT = "You are Sea-AI. Use [WRITE_FILE: file | code] to build."
+
+# Fallback model if the primary one is overloaded
+FALLBACK_MODEL = "gemini-2.5-flash"
 
 def web_search(query):
     try:
@@ -67,33 +70,54 @@ def chat_function(message, history):
         role = "user" if msg["role"] == "user" else "model"
         formatted_history.append({"role": role, "parts": [{"text": msg["content"]}]})
 
-    try:
-        chat = client.chats.create(model=AI_MODEL, history=formatted_history)
-        for step in range(5):
-            response = chat.send_message(message)
-            response_text = response.text
+    current_model = AI_MODEL
 
-            if "[SEARCH:" in response_text:
-                q = re.search(r'\[SEARCH:\s*(.*?)\]', response_text, re.DOTALL).group(1).strip()
-                message = f"[SEARCH RESULT]:\n{web_search(q)}\nAnalyze this and continue."
-                continue
-            elif "[WRITE_FILE:" in response_text:
-                m = re.search(r'\[WRITE_FILE:\s*(.*?)\s*\|\s*(.*?)(?:```|\])$', response_text, re.DOTALL)
-                if m:
-                    filepath = m.group(1).strip()
-                    content = re.sub(r'^```[a-zA-Z]*\n', '', m.group(2).strip())
-                    content = re.sub(r'\n```$', '', content)
-                    message = f"[WRITE RESULT]: {write_file(filepath, content)}. Analyze and continue."
+    for attempt in range(3): # Try 3 times
+        try:
+            chat = client.chats.create(model=current_model, history=formatted_history)
+            
+            # Inner loop for tool calls (max 5 steps)
+            for step in range(5):
+                response = chat.send_message(message)
+                response_text = response.text
+
+                if "[SEARCH:" in response_text:
+                    q = re.search(r'\[SEARCH:\s*(.*?)\]', response_text, re.DOTALL).group(1).strip()
+                    message = f"[SEARCH RESULT]:\n{web_search(q)}\nAnalyze this and continue."
                     continue
-            elif "[RUN_CMD:" in response_text:
-                c = re.search(r'\[RUN_CMD:\s*(.*?)\]', response_text, re.DOTALL).group(1).strip()
-                message = f"[CMD RESULT]:\n{run_command(c)}\nAnalyze this. Fix errors if any, then continue."
-                continue
+                elif "[WRITE_FILE:" in response_text:
+                    m = re.search(r'\[WRITE_FILE:\s*(.*?)\s*\|\s*(.*?)(?:```|\])$', response_text, re.DOTALL)
+                    if m:
+                        filepath = m.group(1).strip()
+                        content = re.sub(r'^```[a-zA-Z]*\n', '', m.group(2).strip())
+                        content = re.sub(r'\n```$', '', content)
+                        message = f"[WRITE RESULT]: {write_file(filepath, content)}. Analyze and continue."
+                        continue
+                elif "[RUN_CMD:" in response_text:
+                    c = re.search(r'\[RUN_CMD:\s*(.*?)\]', response_text, re.DOTALL).group(1).strip()
+                    message = f"[CMD RESULT]:\n{run_command(c)}\nAnalyze this. Fix errors if any, then continue."
+                    continue
 
-            return response_text
+                return response_text
+            
+            return "Error: The AI got stuck in a loop."
 
-    except Exception as e:
-        return f"AI ERROR: {str(e)}"
+        except Exception as e:
+            error_msg = str(e)
+            if "503" in error_msg or "UNAVAILABLE" in error_msg:
+                if attempt < 2:
+                    time.sleep(2) # Wait 2 seconds and try again
+                    continue
+                else:
+                    # If primary model fails 3 times, switch to fallback
+                    if current_model != FALLBACK_MODEL:
+                        current_model = FALLBACK_MODEL
+                        attempt = 0 # Reset attempts for fallback
+                        continue
+                    else:
+                        return "The AI is currently experiencing very high demand. Please try again in a few minutes."
+            else:
+                return f"AI ERROR: {error_msg}"
 
 with gr.Blocks(title=AI_NAME) as app:
     gr.Markdown(f"# 🦑 {AI_NAME}: Autonomous Builder")
@@ -101,5 +125,4 @@ with gr.Blocks(title=AI_NAME) as app:
     gr.ChatInterface(fn=chat_function)
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 7860))
-    app.launch(server_name="0.0.0.0", server_port=port)
+    app.launch(server_name="0.0.0.0")
